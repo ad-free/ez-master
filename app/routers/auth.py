@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Depends, Response
+from fastapi import APIRouter, Depends, Response
 
 from app.clients.ez import EzClient
-from app.core.exceptions import EzException
 from app.schemas.auth import LoginRequest, LoginResponse, ProfileResponse
 from app.routers.common import get_user_profile
 
@@ -26,13 +25,16 @@ def login(req: LoginRequest, response: Response):
     - 401: Invalid credentials or EZ rejected the login
     """
     client = EzClient()
-    try:
-        token = client.login(req.username, req.password)
-        # Also set an HttpOnly cookie so Swagger UI can call protected endpoints without manual headers
-        response.set_cookie(key="ez_token", value=token, httponly=True, samesite="lax")
-        return LoginResponse(token=token)
-    except EzException as exc:
-        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    token = client.login(req.username, req.password)
+    # Also set an HttpOnly cookie so Swagger UI can call protected endpoints without manual headers
+    response.set_cookie(key="ez_token", value=token, httponly=True, samesite="lax")
+    return LoginResponse(token=token)
+
+
+@router.post("/logout", status_code=204)
+def logout(response: Response) -> None:
+    """Remove the session cookie set by /login. The EZ token itself stays valid until it expires."""
+    response.delete_cookie(key="ez_token", httponly=True, samesite="lax")
 
 
 @router.get("/profile")

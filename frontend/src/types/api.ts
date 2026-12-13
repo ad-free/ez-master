@@ -32,7 +32,7 @@ export interface RegisterOTRequest extends RegisterWFHRequest {
   ot_benefit_type: 'DILIGENCE' | 'COMPENSATION' | 'SALARY';
 }
 
-export interface ApiResponse<T = any> {
+export interface ApiResponse<T = unknown> {
   status: string;
   user_id?: string;
   dates?: string[];

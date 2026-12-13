@@ -1,6 +1,6 @@
 # EZ Master Frontend
 
-A modern React TypeScript frontend for the EZ Master application, built with Vite and Tailwind CSS.
+A modern React TypeScript frontend for the EZ Master application, built with Vite and Material UI.
 
 ## Features
 
@@ -8,7 +8,7 @@ A modern React TypeScript frontend for the EZ Master application, built with Vit
 - 🏠 **Work From Home**: Register WFH requests for date ranges
 - ⏰ **Overtime Management**: Register OT with time windows and benefit types
 - 💰 **Salary Downloads**: Download salary PDFs for any month
-- 📱 **Responsive Design**: Mobile-friendly interface with Tailwind CSS
+- 📱 **Responsive Design**: Mobile-friendly interface
 - 🚀 **Modern Stack**: React 19, TypeScript, Vite, React Router
 
 ## Tech Stack
@@ -18,7 +18,7 @@ A modern React TypeScript frontend for the EZ Master application, built with Vit
 - **Vite** - Build tool and dev server
 - **React Router** - Client-side routing
 - **Axios** - HTTP client
-- **Tailwind CSS** - Utility-first CSS framework
+- **Material UI** - Component library
 
 ## Getting Started
 
@@ -52,6 +52,7 @@ A modern React TypeScript frontend for the EZ Master application, built with Vit
 - `npm run build` - Build for production
 - `npm run preview` - Preview production build
 - `npm run lint` - Run ESLint
+- `npm test` - Run unit tests (needs Node.js 22.18 or higher)
 
 ## API Integration
 
@@ -73,17 +74,19 @@ The frontend connects to the FastAPI backend at `https://ez-master.onrender.com/
 ```
 src/
 ├── components/          # Reusable UI components
-├── contexts/           # React contexts (Auth)
+├── hooks/              # Timecard loading and one-by-one submission
 ├── pages/              # Page components
 ├── services/           # API client and services
 ├── types/              # TypeScript type definitions
-├── App.tsx             # Main app component
+├── utils/              # Date helpers and their tests
+├── theme.ts            # Colours, type and shape
+├── App.tsx             # Routes and sign-in state
 └── main.tsx            # App entry point
 ```
 
 ## Environment Configuration
 
-The API base URL is configured in `src/services/api.ts`. To change the backend URL, modify the `baseURL` parameter in the `ApiClient` constructor.
+Set `VITE_API_BASE` to the backend URL. Without it, the app uses `http://127.0.0.1:5000`.
 
 ## Authentication Flow
 
@@ -96,7 +99,7 @@ The API base URL is configured in `src/services/api.ts`. To change the backend U
 
 ## Styling
 
-The project uses Tailwind CSS for styling. All components are built with utility classes for consistent, responsive design.
+The project uses Material UI. Colours, type and corner radius live in `src/theme.ts`; components read them through `sx`.
 
 ## Deployment
 

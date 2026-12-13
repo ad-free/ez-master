@@ -1,100 +1,69 @@
-import axios from 'axios';
+import axios, { type AxiosInstance } from 'axios';
+import type {
+  ApiResponse,
+  CalendarDayData,
+  LoginRequest,
+  ProfileResponse,
+  RegisterOTRequest,
+  RegisterWFHRequest,
+  Ticket,
+} from '../types/api';
 
-// Define types locally to avoid import issues
-interface LoginRequest {
-  username: string;
-  password: string;
-}
+export const isUnauthorized = (error: unknown) =>
+  axios.isAxiosError(error) && error.response?.status === 401;
 
-interface LoginResponse {
-  token: string;
-}
+/** The request may have gone through: nothing came back, or EZ failed (502) or timed out (504) on it. */
+export const isUncertain = (error: unknown) =>
+  axios.isAxiosError(error) && (!error.response || [502, 504].includes(error.response.status));
 
-export interface ProfileResponse {
-  ID: string;
-  Email: string;
-  LastName: string;
-  FirstName: string;
-  ChucVu: string;
-  ChucDanh: string;
-  PhongBan: string;
-}
+/** Turn any request failure into a message a user can act on. */
+export const getErrorMessage = async (error: unknown, fallback: string): Promise<string> => {
+  if (!axios.isAxiosError(error)) return error instanceof Error ? error.message : fallback;
+  if (!error.response) return 'The server did not respond. Check your connection and try again.';
 
-interface RegisterWFHRequest {
-  from_date: string;
-  to_date: string;
-  reason?: string;
-}
-
-interface RegisterOTRequest extends RegisterWFHRequest {
-  from_time: string;
-  to_time: string;
-  ot_type: 'PLAN' | 'ADDITIONAL';
-  ot_benefit_type: 'DILIGENCE' | 'COMPENSATION' | 'SALARY';
-}
-
-interface ApiResponse<T = any> {
-  status: string;
-  user_id?: string;
-  dates?: string[];
-  data?: T;
-}
-
-
+  let data: unknown = error.response.data;
+  // Download requests receive their error body as a Blob.
+  if (data instanceof Blob) {
+    try {
+      data = JSON.parse(await data.text());
+    } catch {
+      return fallback;
+    }
+  }
+  const detail = (data as { detail?: unknown } | null)?.detail;
+  return typeof detail === 'string' && detail ? detail : fallback;
+};
 
 class ApiClient {
-  private client: any;
+  private client: AxiosInstance;
   private token: string | null = null;
 
-  constructor(baseURL?: string) {
+  /** Called when a signed-in request is refused because the session has ended. */
+  onUnauthorized: (() => void) | null = null;
 
-    // Use Vite env for dev/prod, fallback to localhost for dev
-    const resolvedBase = baseURL || import.meta.env.VITE_API_BASE || 'http://127.0.0.1:5000';
+  constructor() {
     this.client = axios.create({
-      baseURL: resolvedBase,
+      baseURL: import.meta.env.VITE_API_BASE || 'http://127.0.0.1:5000',
       timeout: 60000,
       headers: {
         'Content-Type': 'application/json',
-        'Accept': 'application/json'
+        Accept: 'application/json',
       },
-      withCredentials: true
+      withCredentials: true,
     });
-    (this as any)._resolvedBase = resolvedBase;
 
-    // Request interceptor to add auth token
-    this.client.interceptors.request.use(
-      (config: any) => {
-        if (this.token) {
-          config.headers = config.headers || {};
-          config.headers.Authorization = `Bearer ${this.token}`;
-        }
-        // Debug logging for outgoing requests to help diagnose timeouts/CORS
-        try {
-          console.debug('[apiClient] Request', {
-            method: config.method,
-            url: `${config.baseURL || ''}${config.url}`,
-            headers: config.headers,
-            data: config.data,
-            params: config.params,
-          });
-        } catch (e) {
-          // ignore logging errors
-        }
-        return config;
-      },
-      (error: any) => Promise.reject(error)
-    );
+    this.client.interceptors.request.use((config) => {
+      if (this.token) config.headers.Authorization = `Bearer ${this.token}`;
+      return config;
+    });
 
-    // Response interceptor for error handling
     this.client.interceptors.response.use(
-      (response: any) => response,
-      (error: any) => {
-        if (error?.response?.status === 401) {
+      (response) => response,
+      (error: unknown) => {
+        // A 401 from /login means wrong credentials, not an expired session.
+        if (axios.isAxiosError(error) && isUnauthorized(error) && error.config?.url !== '/login') {
           this.clearToken();
-          // Redirect to login if not already there
-          if (window.location.pathname !== '/login') {
-            window.location.href = '/login';
-          }
+          this.onUnauthorized?.();
         }
         return Promise.reject(error);
       }
@@ -114,9 +83,7 @@ class ApiClient {
 
   loadTokenFromStorage() {
     const token = localStorage.getItem('ez_token');
-    if (token) {
-      this.token = token;
-    }
+    if (token) this.token = token;
     return !!token;
   }
 
@@ -135,22 +102,19 @@ class ApiClient {
     }
   }
 
-  clearProfileFromStorage() {
-    localStorage.removeItem('ez_user_profile');
+  async login(credentials: LoginRequest): Promise<void> {
+    const { data } = await this.client.post('/login', credentials);
+    // Accept multiple possible token field names from various backends
+    const token = data?.token || data?.access_token || data?.accessToken || data?.token_value;
+    if (!token) throw new Error('Sign-in succeeded but the server returned no session. Try again.');
+    this.setToken(token);
   }
 
-  // Auth endpoints
-  async login(credentials: LoginRequest): Promise<LoginResponse> {
-    const response = await this.client.post('/login', credentials);
-    // Accept multiple possible token field names from various backends
-    const data = response.data || {};
-    const token = data.token || data.access_token || data.accessToken || data.token_value;
-    if (!token) {
-      console.error('Login response did not include a token:', data);
-      throw new Error('Login succeeded but no token received from server');
-    }
-    this.setToken(token);
-    return response.data;
+  /** Forget the session here, and the cookie on the server. */
+  logout() {
+    this.clearToken();
+    // Signing out must work offline, so a failed call only leaves the cookie in place.
+    this.client.post('/logout').catch(() => undefined);
   }
 
   async getProfile(): Promise<ProfileResponse> {
@@ -158,7 +122,6 @@ class ApiClient {
     return response.data;
   }
 
-  // Action endpoints
   async registerWFH(request: RegisterWFHRequest): Promise<ApiResponse> {
     const response = await this.client.post('/wfh/register', request);
     return response.data;
@@ -169,45 +132,32 @@ class ApiClient {
     return response.data;
   }
 
-  // Salary endpoint
-  async downloadSalary(date?: string): Promise<Blob> {
-    const params = date ? { date } : {};
+  /** @param month YYYY-MM */
+  async downloadSalary(month: string): Promise<Blob> {
     const response = await this.client.post('/salary/download', null, {
-      params,
+      params: { date: month },
       responseType: 'blob',
     });
     return response.data;
   }
 
-  // Health check
-  async healthCheck(): Promise<{ status: string }> {
-    const response = await this.client.get('/healthcheck');
-    return response.data;
-  }
-
-  // Calendar / Timecard endpoints
-  async getCalendarData(fromDate: string, toDate: string, language = 'vi'): Promise<any[]> {
-    const response = await this.client.get('/calendar', {
+  async getCalendarData(fromDate: string, toDate: string, language = 'vi'): Promise<CalendarDayData[]> {
+    const { data } = await this.client.get('/calendar', {
       params: { from_date: fromDate, to_date: toDate, language },
     });
-    return response.data;
+    return Array.isArray(data) ? data : data?.Data || data?.data || [];
   }
 
-  // Tickets endpoints
-  async getTickets(ticket_status = 'Pending', page_size = 200): Promise<any[]> {
+  async getTickets(ticket_status = 'Pending', page_size = 200): Promise<Ticket[]> {
     const response = await this.client.get('/tickets', {
       params: { ticket_status, page_size },
     });
     return response.data;
   }
 
-  async rejectTicket(ticket_id: number): Promise<{ message?: string; ticket_id?: number }> {
-    const response = await this.client.post(`/tickets/${ticket_id}/reject`);
-    return response.data;
+  async rejectTicket(ticketId: string): Promise<void> {
+    await this.client.post(`/tickets/${ticketId}/reject`);
   }
-
 }
 
-// Create and export a singleton instance
 export const apiClient = new ApiClient();
-export default apiClient;

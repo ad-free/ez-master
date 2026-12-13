@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
+from app.core.exceptions import EzException
 from app.routers import actions as actions_router
 from app.routers import auth as auth_router
 from app.routers import common as common_router
@@ -28,6 +30,12 @@ app.add_middleware(
     expose_headers=["*"],
     max_age=3600,  # Cache preflight requests for 1 hour
 )
+
+
+@app.exception_handler(EzException)
+def handle_ez_exception(_: Request, exc: EzException) -> JSONResponse:
+    return JSONResponse(status_code=exc.status_code, content={"detail": str(exc)})
+
 
 app.include_router(auth_router.router)
 app.include_router(actions_router.router)
