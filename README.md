@@ -17,10 +17,13 @@ A production-ready FastAPI service exposing a simple HTTP API over the EZ Tool. 
   - [Authentication](#authentication)
   - [API reference (selected)](#api-reference-selected)
     - [POST /login](#post-login)
+    - [POST /logout](#post-logout)
     - [GET /profile](#get-profile)
     - [POST /wfh/register](#post-wfhregister)
     - [POST /ot/register](#post-otregister)
     - [POST /salary/download](#post-salarydownload)
+  - [Errors](#errors)
+  - [Tests](#tests)
   - [Docker](#docker)
   - [Deploy on Render](#deploy-on-render)
   - [CLI (optional)](#cli-optional)
@@ -79,6 +82,10 @@ Response
 ```json
 { "token": "<bearer-token>" }
 ```
+
+### POST /logout
+
+Remove the `ez_token` cookie set by `/login`. Returns 204. The EZ token itself stays valid until it expires.
 
 ### GET /profile
 
@@ -165,6 +172,28 @@ Parameters
 Response
 
 - application/pdf stream with filename `salary_YYYY-MM.pdf`
+
+## Errors
+
+Errors return `{ "detail": "<message>" }`. EZ's own error text is never included.
+
+| Status | Meaning |
+| --- | --- |
+| 400 | EZ refused the request, or the dates are invalid |
+| 401 | Sign-in refused, or the EZ session is missing or expired |
+| 422 | The request body or parameters have the wrong format |
+| 502 | EZ failed on its side |
+| 504 | EZ could not be reached or did not answer in time |
+
+After a 502 or 504 on a registration, EZ may still have accepted it. Check the tickets before retrying.
+
+## Tests
+
+```bash
+make test
+```
+
+The tests replace every call to EZ, so nothing is sent to it.
 
 ## Docker
 

@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.responses import StreamingResponse
 
 from app.clients.ez import EzClient
-from app.core.exceptions import EzException
 
 
 from app.routers.common import security, get_ez_bearer_token
@@ -16,7 +15,7 @@ router = APIRouter(prefix="", tags=["salary"])
 
 @router.post("/salary/download")
 def salary_download(
-    date: str | None = None,
+    date: str | None = Query(None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
     credentials: HTTPAuthorizationCredentials | None = Depends(security),
     request: Request = None,
 ):
@@ -35,18 +34,15 @@ def salary_download(
     - 400: EZ API rejection or data not available
     """
     client = EzClient()
-    try:
-        token = get_ez_bearer_token(credentials, request)
-        filename, content = client.download_salary_pdf(token, date)
-        return StreamingResponse(
-            iter([content]),
-            media_type="application/pdf",
-            headers={
-                "Content-Disposition": f"attachment; filename={filename}",
-                "Content-Type": "application/pdf",
-            },
-        )
-    except EzException as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    token = get_ez_bearer_token(credentials, request)
+    filename, content = client.download_salary_pdf(token, date)
+    return StreamingResponse(
+        iter([content]),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f"attachment; filename={filename}",
+            "Content-Type": "application/pdf",
+        },
+    )
 
 

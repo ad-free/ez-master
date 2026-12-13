@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class LoginRequest(BaseModel):
@@ -11,13 +11,15 @@ class LoginRequest(BaseModel):
 
 
 class ProfileResponse(BaseModel):
+    model_config = ConfigDict(coerce_numbers_to_str=True)
+
     ID: str
-    Email: str
-    LastName: str
-    FirstName: str
-    ChucVu: str
-    ChucDanh: str
-    PhongBan: str
+    Email: str | None = None
+    LastName: str | None = None
+    FirstName: str | None = None
+    ChucVu: str | None = None
+    ChucDanh: str | None = None
+    PhongBan: str | None = None
 
 
 class LoginResponse(BaseModel):

@@ -4,7 +4,6 @@ from fastapi import APIRouter, HTTPException, Request, Depends
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 from app.clients.ez import EzClient
-from app.core.exceptions import EzException
 
 
 router = APIRouter(prefix="", tags=["common"])
@@ -55,10 +54,7 @@ def get_user_profile(
     """
     token = get_ez_bearer_token(credentials, request)
     client = EzClient()
-    try:
-        return client.get_user_profile(token)
-    except EzException as exc:
-        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    return client.get_user_profile(token)
 
 
 def get_user_id(profile: dict = Depends(get_user_profile)) -> str:

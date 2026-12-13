@@ -1,7 +1,9 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class GetTicketsResponse(BaseModel):
+    model_config = ConfigDict(coerce_numbers_to_str=True)
+
     ticket_id: str = Field(..., description="Ticket ID")
     owner: str = Field(..., description="Ticket owner")
     status: str = Field(..., description="Ticket status")

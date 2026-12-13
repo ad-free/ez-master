@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from calendar import c
 from datetime import datetime, timedelta
 from typing import List
 
@@ -8,7 +7,6 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from fastapi.security import HTTPAuthorizationCredentials
 
 from app.clients.ez import EzClient
-from app.core.exceptions import EzException
 from app.core.types import OTBenefitType, OTType, TicketStatus
 from app.routers.common import get_ez_bearer_token, get_user_id, security
 from app.schemas.requests import (
@@ -19,11 +17,16 @@ from app.schemas.responses import GetTicketsResponse
 
 router = APIRouter(prefix="", tags=["actions"])
 
+MAX_RANGE_DAYS = 366
+
 
 def _dates_between_inclusive(from_date: str, to_date: str) -> List[str]:
     try:
         start = datetime.strptime(from_date, "%Y-%m-%d")
         end = datetime.strptime(to_date, "%Y-%m-%d")
+        # strptime also accepts "2026-1-5", but the text is sent to EZ as it is.
+        if [start.date().isoformat(), end.date().isoformat()] != [from_date, to_date]:
+            raise ValueError("not zero-padded")
     except ValueError as exc:
         raise HTTPException(
             status_code=400, detail="Invalid date format. Use YYYY-MM-DD."
@@ -31,6 +34,10 @@ def _dates_between_inclusive(from_date: str, to_date: str) -> List[str]:
 
     if start > end:
         raise HTTPException(status_code=400, detail="to_date must be >= from_date")
+    if (end - start).days >= MAX_RANGE_DAYS:
+        raise HTTPException(
+            status_code=400, detail=f"Choose {MAX_RANGE_DAYS} days or fewer."
+        )
 
     return [
         (start + timedelta(days=day)).isoformat()
@@ -66,25 +73,26 @@ def register_wfh(
 
     Errors:
     - 400: Validation failures or EZ API rejection
+    - 401: Missing or expired EZ session
+    - 502, 504: EZ failed or did not respond; it may still have accepted the request
     """
     client = EzClient()
-    try:
-        token = get_ez_bearer_token(credentials, request)
-        client.register_wfh(
-            token=token,
-            user_id=user_id,
-            from_date=req.from_date,
-            to_date=req.to_date,
-            reason=req.reason,
-        )
-        return {
-            "status": "ok",
-            "user_id": user_id,
-            "from_date": req.from_date,
-            "to_date": req.to_date,
-        }
-    except EzException as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    token = get_ez_bearer_token(credentials, request)
+    dates = _dates_between_inclusive(req.from_date, req.to_date)
+    client.register_wfh(
+        token=token,
+        user_id=user_id,
+        from_date=req.from_date,
+        to_date=req.to_date,
+        reason=req.reason,
+    )
+    return {
+        "status": "ok",
+        "user_id": user_id,
+        "from_date": req.from_date,
+        "to_date": req.to_date,
+        "dates": dates,
+    }
 
 
 @router.post("/ot/register")
@@ -117,28 +125,27 @@ def register_ot(
 
     Errors:
     - 400: Validation failures or EZ API rejection
+    - 401: Missing or expired EZ session
+    - 502, 504: EZ failed or did not respond; it may still have accepted the request
     """
     client = EzClient()
-    try:
-        token = get_ez_bearer_token(credentials, request)
-        dates = _dates_between_inclusive(req.from_date, req.to_date)
-        ot_type_value = (
-            OTType.PLAN if req.ot_type == "PLAN" else OTType.ADDITIONAL
-        ).value
-        ot_benefit_value = OTBenefitType[req.ot_benefit_type]
-        client.register_ot(
-            token=token,
-            user_id=user_id,
-            dates=dates,
-            from_time=req.from_time,
-            to_time=req.to_time,
-            ot_type=ot_type_value,
-            ot_benefit_type=ot_benefit_value,
-            reason=req.reason,
-        )
-        return {"status": "ok", "user_id": user_id, "dates": dates}
-    except EzException as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    token = get_ez_bearer_token(credentials, request)
+    dates = _dates_between_inclusive(req.from_date, req.to_date)
+    ot_type_value = (
+        OTType.PLAN if req.ot_type == "PLAN" else OTType.ADDITIONAL
+    ).value
+    ot_benefit_value = OTBenefitType[req.ot_benefit_type]
+    client.register_ot(
+        token=token,
+        user_id=user_id,
+        dates=dates,
+        from_time=req.from_time,
+        to_time=req.to_time,
+        ot_type=ot_type_value,
+        ot_benefit_type=ot_benefit_value,
+        reason=req.reason,
+    )
+    return {"status": "ok", "user_id": user_id, "dates": dates}
 
 
 @router.get("/tickets")
@@ -155,26 +162,21 @@ def get_all_tickets(
     converted to the internal TicketStatus enum before calling the client.
     """
     client = EzClient()
-    try:
-        token = get_ez_bearer_token(credentials, request)
-        all_tickets = client.get_all_tickets(token, ticket_status, page_size)
-        return [
-            GetTicketsResponse(
-                ticket_id=ticket["Ticket"],
-                owner=ticket["RegisterName"],
-                status=TicketStatus.Pending.name
-                if ticket["Status"] == TicketStatus.Pending.value
-                else TicketStatus.Following.name,
-                reason=ticket["Reason"],
-                approver=ticket["PreUserName"]
-                if ticket["PreUserName"]
-                else ticket["NextUserNames"],
-                created_at=ticket["RegisterDate"],
-            )
-            for ticket in all_tickets
-        ]
-    except EzException as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    token = get_ez_bearer_token(credentials, request)
+    all_tickets = client.get_all_tickets(token, ticket_status, page_size)
+    return [
+        GetTicketsResponse(
+            ticket_id=ticket["Ticket"],
+            owner=ticket.get("RegisterName") or "",
+            status=TicketStatus.Pending.name
+            if ticket.get("Status") == TicketStatus.Pending.value
+            else TicketStatus.Following.name,
+            reason=ticket.get("Reason") or "",
+            approver=ticket.get("PreUserName") or ticket.get("NextUserNames") or "",
+            created_at=ticket.get("RegisterDate") or "",
+        )
+        for ticket in all_tickets
+    ]
 
 
 @router.get("/calendar")
@@ -192,11 +194,8 @@ def get_calendar(
     color-coded by shift type.
     """
     client = EzClient()
-    try:
-        token = get_ez_bearer_token(credentials, request)
-        return client.get_calendar_data(token, user_id, from_date, to_date, language)
-    except EzException as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    token = get_ez_bearer_token(credentials, request)
+    return client.get_calendar_data(token, user_id, from_date, to_date, language)
 
 
 @router.post("/tickets/{ticket_id}/reject")
@@ -223,11 +222,10 @@ def reject_ticket(
 
     Errors:
     - 400: Validation failures or EZ API rejection
+    - 401: Missing or expired EZ session
+    - 502, 504: EZ failed or did not respond; it may still have accepted the request
     """
     client = EzClient()
-    try:
-        token = get_ez_bearer_token(credentials, request)
-        client.reject_ticket_by_id(token, ticket_id)
-        return {"message": "Successfully reject the ticket", "ticket_id": ticket_id}
-    except EzException as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    token = get_ez_bearer_token(credentials, request)
+    client.reject_ticket_by_id(token, ticket_id)
+    return {"message": "Successfully reject the ticket", "ticket_id": ticket_id}
